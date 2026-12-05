@@ -1,14 +1,15 @@
-# Monster RGB Studio — Abra A7 V16.2 (Clevo DCHU)
+# Monster RGB Studio (Clevo DCHU)
 
-**Monster Abra A7 V16.2** (ve tek bölge RGB `InsydeDCHU.dll` arayüzünü kullanan uyumlu Clevo tabanlı dizüstü bilgisayarlar) için sıfır harici bağımlılıkla (yalnızca Python standart kütüphanesi) geliştirilmiş modern, koyu temalı masaüstü RGB klavye kontrol uygulaması.
+**Monster** (ör. Abra / Tulpar serileri) ve tek bölge RGB `InsydeDCHU.dll` arayüzünü kullanan uyumlu **Clevo tabanlı** dizüstü bilgisayarlar için sıfır harici bağımlılıkla (yalnızca Python standart kütüphanesi) geliştirilmiş modern, koyu temalı masaüstü RGB klavye kontrol uygulaması.
 
-> *Lightweight, zero-dependency Python/Tkinter desktop RGB controller for Monster Abra A7 V16.2 and compatible single-zone Clevo DCHU laptops on Windows.*
+> *Lightweight, zero-dependency Python/Tkinter desktop RGB controller for Monster & compatible single-zone Clevo DCHU laptops on Windows.*
 
 ---
 
 ## Özellikler / Features
 
-* **Obsidian Studio Koyu Arayüz:** Numpad dahil tam boy 17.3" klavye canlı RGB önizlemesi ve Windows 11 koyu başlık çubuğu desteği.
+* **Otomatik Cihaz Modeli Algılama:** Çalıştırıldığı bilgisayarın marka ve model adını Windows BIOS/SMBIOS kaydı üzerinden otomatik okuyup üst başlıkta ve pencere isminde gösterir.
+* **Obsidian Studio Koyu Arayüz:** Numpad dahil tam boy klavye canlı RGB önizlemesi ve Windows 11 koyu başlık çubuğu desteği.
 * **20 Özenle Seçilmiş Renk:** 5 × 4 ızgarada hızlı seçim (`Parlak Beyaz`, `Kraliyet Mavisi`, `Gece Mavisi`, `Altın`, `Kızıl`, `Kozmik Magenta`, `Orkide Moru` vb.).
 * **2B Renk Spektrumu & Kayıtlı Renklerim:** Canlı 2B doygunluk/parlaklık seçici, R/G/B sürgüleri, HEX girişi, sistem renk seçici ve **`+ Rengi Kaydet`** ile kalıcı özel renk kaydetme (kaydedilen renkler doğrudan **Renkler** sekmesindeki **Kayıtlı Renklerim** ızgarasına eklenir).
 * **7 Aydınlatma Efekti:**
@@ -28,7 +29,7 @@
 
 * Resmi Monster / Clevo Kontrol Merkezi sürücü köprüsü (`InsydeDCHU.dll`, komut `0x67`) üzerinden çalışır; yönetici izni gerektirmez ve orijinal Kontrol Merkezi dosyalarını değiştirmez.
 * Parlaklık donanım düzeyinde fabrika maksimum sınırı olan **`0x00–0xBF` (0–191)** aralığında tutulur; EC çipini zorlamamak için animasyonlar ~15 Hz hızıyla sınırlandırılmıştır.
-* **Not:** Abra A7 V16.2 fiziksel olarak **tek bölge (single-zone)** RGB donanımına sahiptir; tüm tuşlar aynı anda tek renk/efekt kanalından beslenir.
+* **Not:** Tek bölge (single-zone) Clevo RGB donanımlarında tüm tuşlar aynı anda tek renk/efekt kanalından beslenir.
 
 ---
 

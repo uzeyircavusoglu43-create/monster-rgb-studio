@@ -17,6 +17,8 @@ from hardware import (
     brightness_percent_to_hw,
     build_brightness_payload,
     build_color_payload,
+    detect_system_model,
+    format_system_model,
 )
 from palettes import (
     BASE_EFFECT_STYLES,
@@ -193,6 +195,19 @@ class HardwareAndPaletteUnitTests(unittest.TestCase):
         finally:
             g2.release()
 
+    def test_detect_and_format_system_model(self) -> None:
+        self.assertEqual(format_system_model("MONSTER", "ABRA A7 V16.2"), "MONSTER ABRA A7 V16.2")
+        self.assertEqual(
+            format_system_model("MONSTER", "MONSTER TULPAR T7 V25.1"),
+            "MONSTER TULPAR T7 V25.1",
+        )
+        self.assertEqual(
+            format_system_model("To be filled by O.E.M.", "System Product Name", "NP70PNP"),
+            "NP70PNP",
+        )
+        self.assertEqual(format_system_model("", "", ""), "Clevo RGB PC")
+        self.assertTrue(bool(detect_system_model().strip()))
+
     def test_dry_run_controller_and_studio_gui_smoke(self) -> None:
         ctrl = ClevoRGBController(dry_run=True)
         self.assertTrue(ctrl.set_color(0x41, 0x69, 0xE1))
@@ -207,6 +222,7 @@ class HardwareAndPaletteUnitTests(unittest.TestCase):
             try:
                 gui = MonsterRGBApp(root, ctrl, mgr, enable_tray=False)
                 root.update_idletasks()
+                self.assertIn(gui.device_model, root.title())
                 self.assertEqual(len(gui._orb_tiles), 20)
                 self.assertEqual(len(gui._effect_cards), 7)
                 self.assertLessEqual(root.winfo_reqheight(), 660)
@@ -269,7 +285,7 @@ class HardwareAndPaletteUnitTests(unittest.TestCase):
 
 def run_live_hardware_verification() -> int:
     """Verify real InsydeDCHU.dll communication without exceeding factory limits."""
-    print("=== Canlı Donanım Doğrulama (Monster Abra A7 V16.2) ===")
+    print(f"=== Canlı Donanım Doğrulama ({detect_system_model()}) ===")
     ctrl = ClevoRGBController(dry_run=False)
     print(f"DLL Yolu   : {ctrl.dll_path}")
     print(f"Bağlı mı   : {ctrl.connected}")

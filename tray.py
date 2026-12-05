@@ -309,7 +309,7 @@ class SingleInstanceGuard:
 
 
 def notify_existing_instance(
-    window_title: str = "Monster RGB Studio — Abra A7 V16.2",
+    window_title: str = "RGB Studio",
 ) -> bool:
     """Bring the already-running MonsterRGB window to the foreground."""
     user32, _kernel32, _shell32 = _setup_win32_api()

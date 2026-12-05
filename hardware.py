@@ -1,10 +1,11 @@
-"""Low-level hardware controller for Monster Abra A7 V16.2 (Clevo DCHU RGB)."""
+"""Low-level hardware controller for Clevo DCHU single-zone RGB keyboards."""
 
 from __future__ import annotations
 
 import ctypes
 import glob
 import os
+import sys
 import threading
 import time
 from typing import Optional, Tuple
@@ -13,6 +14,62 @@ FACTORY_MAX_BRIGHTNESS = 0xBF  # 191 - verified factory maximum in LedKeyboardSe
 CMD_KB_LED = 0x67              # 103 - Clevo DCHU single-zone keyboard LED command
 SUBCMD_COLOR = 0xF0            # [G, R, B, 0xF0]
 SUBCMD_BRIGHTNESS = 0xF4       # [level, 0x00, 0x00, 0xF4]
+
+_OEM_PLACEHOLDERS = {
+    "",
+    "to be filled by o.e.m.",
+    "default string",
+    "system product name",
+    "system manufacturer",
+    "not applicable",
+    "not specified",
+    "n/a",
+    "none",
+    "o.e.m.",
+}
+
+
+def format_system_model(manufacturer: str, product: str, baseboard: str = "") -> str:
+    """Format BIOS manufacturer/product names into a clean display label."""
+    def _clean(val: str) -> str:
+        text = str(val or "").strip()
+        return "" if text.lower() in _OEM_PLACEHOLDERS else text
+
+    mfg = _clean(manufacturer)
+    model = _clean(product) or _clean(baseboard)
+
+    if mfg and model:
+        combined = model if model.lower().startswith(mfg.lower()) else f"{mfg} {model}"
+    elif model or mfg:
+        combined = model or mfg
+    else:
+        combined = "Clevo RGB PC"
+
+    return combined if len(combined) <= 36 else combined[:35] + "…"
+
+
+def detect_system_model() -> str:
+    """Detect host PC manufacturer and model via Windows BIOS registry (zero admin/WMI overhead)."""
+    if sys.platform != "win32":
+        return "Clevo RGB PC"
+    try:
+        import winreg
+
+        vals = {"SystemManufacturer": "", "SystemProductName": "", "BaseBoardProduct": ""}
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\BIOS") as key:
+            for name in vals:
+                try:
+                    raw, _ = winreg.QueryValueEx(key, name)
+                    vals[name] = str(raw or "")
+                except OSError:
+                    pass
+        return format_system_model(
+            vals["SystemManufacturer"],
+            vals["SystemProductName"],
+            vals["BaseBoardProduct"],
+        )
+    except Exception:
+        return "Clevo RGB PC"
 
 
 def clamp_byte(value: int | float) -> int:

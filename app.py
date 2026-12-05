@@ -1,4 +1,4 @@
-"""Monster RGB Kontrol — Obsidian Studio UI for Monster Abra A7 V16.2."""
+"""RGB Studio — Obsidian Studio UI for Clevo DCHU RGB keyboards."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import tkinter as tk
 from tkinter import colorchooser, ttk
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from hardware import ClevoRGBController
+from hardware import ClevoRGBController, detect_system_model
 from palettes import (
     BASE_EFFECT_STYLES,
     MAX_CUSTOM_EFFECT_COLORS,
@@ -552,7 +552,7 @@ class ModernSlider(tk.Canvas):
 
 
 class HeroKeyboardCard(tk.Frame):
-    """Full-width Monster Abra A7 17.3\" keyboard visualizer with live RGB ambient glow."""
+    """Full-width laptop keyboard visualizer with live RGB ambient glow."""
 
     def __init__(self, parent: tk.Widget) -> None:
         super().__init__(
@@ -1190,7 +1190,7 @@ class EffectCard(tk.Canvas):
 
 
 class MonsterRGBApp:
-    """Obsidian Studio desktop app for Monster Abra A7 V16.2 RGB control."""
+    """Obsidian Studio desktop app for Clevo DCHU RGB keyboards."""
 
     def __init__(
         self,
@@ -1204,6 +1204,8 @@ class MonsterRGBApp:
         self.config_mgr = config_mgr
         self.config = self.config_mgr.load()
         self.enable_tray: bool = (not controller.dry_run) if enable_tray is None else bool(enable_tray)
+        self.device_model: str = detect_system_model()
+        self.window_title: str = f"{self.device_model} — RGB Studio"
 
         self.active_hex: str = self.config["color"]
         self.secondary_hex: str = self.config["secondary_color"]
@@ -1235,7 +1237,7 @@ class MonsterRGBApp:
         self._update_animation_loop()
 
     def _configure_window(self) -> None:
-        self.root.title("Monster RGB Studio — Abra A7 V16.2")
+        self.root.title(self.window_title)
         self.root.geometry("860x660")
         self.root.minsize(780, 610)
         self.root.configure(bg=BG_APP)
@@ -1257,7 +1259,7 @@ class MonsterRGBApp:
         try:
             ensure_app_icon(ico_path)
             self.tray = SystemTrayIcon(
-                tooltip="Monster RGB Studio — Abra A7 V16.2",
+                tooltip=self.window_title,
                 icon_path=ico_path,
                 on_show=lambda: self._dispatch_ui(self._restore_from_tray),
                 on_toggle_power=lambda: self._dispatch_ui(self._toggle_power),
@@ -1374,15 +1376,15 @@ class MonsterRGBApp:
 
         tk.Label(
             left,
-            text="MONSTER RGB",
+            text=self.device_model,
             bg=BG_APP,
             fg=TEXT_PRIMARY,
-            font=(FONT_FAMILY, 13, "bold"),
+            font=(FONT_FAMILY, 12, "bold"),
         ).pack(side="left")
 
         tk.Label(
             left,
-            text="ABRA A7 V16.2 • TEK BÖLGE",
+            text="RGB STUDIO • TEK BÖLGE",
             bg=BG_SURFACE,
             fg=TEXT_MUTED,
             font=(FONT_FAMILY, 7, "bold"),
@@ -2535,7 +2537,7 @@ def apply_last_and_exit(dry_run: bool = False) -> int:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Monster RGB Studio — Abra A7 V16.2")
+    parser = argparse.ArgumentParser(description="RGB Studio — Clevo DCHU Klavye Kontrolü")
     parser.add_argument("--apply-last", action="store_true", help="Kayıtlı rengi uygula ve çık")
     parser.add_argument("--dry-run", action="store_true", help="Donanıma yazmadan test modunda aç")
     args = parser.parse_args(argv)
@@ -2547,7 +2549,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not args.dry_run and sys.platform == "win32":
         guard = SingleInstanceGuard()
         if not guard.acquire():
-            notify_existing_instance()
+            notify_existing_instance(window_title=f"{detect_system_model()} — RGB Studio")
             return 0
 
     try:
