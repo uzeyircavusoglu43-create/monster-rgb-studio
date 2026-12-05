@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -33,7 +34,7 @@ PRESET_COLORS: List[Dict[str, str]] = [
     {"name": "Orkide Moru", "hex": "#DA70D6"},
 ]
 
-VALID_MODES: Tuple[str, ...] = (
+BASE_EFFECT_STYLES: Tuple[str, ...] = (
     "static",
     "breathe",
     "dual",
@@ -41,6 +42,18 @@ VALID_MODES: Tuple[str, ...] = (
     "nebula",
     "rainbow",
 )
+
+VALID_MODES: Tuple[str, ...] = (
+    "static",
+    "breathe",
+    "dual",
+    "supernova",
+    "nebula",
+    "rainbow",
+    "custom",
+)
+
+MAX_CUSTOM_EFFECT_COLORS = 10
 
 SUPERNOVA_STOPS: List[str] = [
     "#FFFFFF",
@@ -119,6 +132,75 @@ def interpolate_stops(stops: List[str], t: float) -> Tuple[int, int, int]:
     )
 
 
+def sanitize_custom_colors(colors: Any) -> List[str]:
+    """Return a clean list of 1..MAX_CUSTOM_EFFECT_COLORS normalized HEX colors."""
+    cleaned: List[str] = []
+    if isinstance(colors, list):
+        for entry in colors:
+            norm = normalize_hex(str(entry))
+            if norm:
+                cleaned.append(norm)
+                if len(cleaned) >= MAX_CUSTOM_EFFECT_COLORS:
+                    break
+    return cleaned or ["#4169E1"]
+
+
+def evaluate_custom_effect(
+    base_style: str,
+    colors: List[str],
+    phase: float,
+) -> Tuple[int, int, int]:
+    """Compute the active RGB tuple for the 7th customizable effect mode."""
+    clean = sanitize_custom_colors(colors)
+    style = base_style if base_style in BASE_EFFECT_STYLES else "nebula"
+    t_cycle = (float(phase) / (2.0 * math.pi)) % 1.0
+
+    if style == "static":
+        return hex_to_rgb(clean[0])
+
+    if style == "breathe":
+        n = len(clean)
+        cycle_pos = (float(phase) / (2.0 * math.pi)) % n
+        idx = int(cycle_pos) % n
+        local_angle = (cycle_pos - int(cycle_pos)) * 2.0 * math.pi
+        factor = 0.12 + 0.88 * (0.5 - 0.5 * math.cos(local_angle))
+        r, g, b = hex_to_rgb(clean[idx])
+        return (round(r * factor), round(g * factor), round(b * factor))
+
+    if style == "dual":
+        if len(clean) == 1:
+            return hex_to_rgb(clean[0])
+        if len(clean) == 2:
+            r0, g0, b0 = hex_to_rgb(clean[0])
+            r1, g1, b1 = hex_to_rgb(clean[1])
+            t = 0.5 - 0.5 * math.cos(float(phase))
+        else:
+            n = len(clean)
+            pos = t_cycle * n
+            i0 = int(pos) % n
+            i1 = (i0 + 1) % n
+            r0, g0, b0 = hex_to_rgb(clean[i0])
+            r1, g1, b1 = hex_to_rgb(clean[i1])
+            t = 0.5 - 0.5 * math.cos((pos - int(pos)) * math.pi)
+        return (
+            max(0, min(255, round(r0 + (r1 - r0) * t))),
+            max(0, min(255, round(g0 + (g1 - g0) * t))),
+            max(0, min(255, round(b0 + (b1 - b0) * t))),
+        )
+
+    if style == "supernova":
+        r, g, b = interpolate_stops(clean, t_cycle)
+        flare = 0.72 + 0.28 * (0.5 + 0.5 * math.cos(float(phase) * 2.0))
+        return (round(r * flare), round(g * flare), round(b * flare))
+
+    if style == "nebula":
+        r, g, b = interpolate_stops(clean, t_cycle)
+        pulse = 0.45 + 0.55 * (0.5 - 0.5 * math.cos(float(phase) * 0.8))
+        return (round(r * pulse), round(g * pulse), round(b * pulse))
+
+    return interpolate_stops(clean, t_cycle)
+
+
 def find_preset_name(
     hex_color: str, favorites: Optional[List[Dict[str, str]]] = None
 ) -> Optional[str]:
@@ -147,6 +229,8 @@ class ConfigManager:
         "mode": "static",
         "speed": 4,
         "favorites": [],
+        "custom_effect_base": "nebula",
+        "custom_effect_colors": ["#4169E1", "#DA70D6", "#FFFFFF"],
     }
 
     def __init__(self, config_path: Optional[str] = None) -> None:
@@ -156,6 +240,7 @@ class ConfigManager:
         """Load configuration from disk, validating all fields against safe defaults."""
         cfg = dict(self.DEFAULTS)
         cfg["favorites"] = []
+        cfg["custom_effect_colors"] = list(self.DEFAULTS["custom_effect_colors"])
 
         if not os.path.isfile(self.config_path):
             return cfg
@@ -208,10 +293,18 @@ class ConfigManager:
                     cleaned.append({"name": fname[:32], "hex": fhex})
             cfg["favorites"] = cleaned
 
+        cbase = raw.get("custom_effect_base")
+        if cbase in BASE_EFFECT_STYLES:
+            cfg["custom_effect_base"] = cbase
+
+        if isinstance(raw.get("custom_effect_colors"), list):
+            cfg["custom_effect_colors"] = sanitize_custom_colors(raw.get("custom_effect_colors"))
+
         return cfg
 
     def save(self, data: Dict[str, Any]) -> bool:
         """Persist configuration dictionary to JSON with UTF-8 encoding."""
+        cbase = data.get("custom_effect_base")
         payload: Dict[str, Any] = {
             "color": normalize_hex(str(data.get("color", ""))) or self.DEFAULTS["color"],
             "secondary_color": normalize_hex(str(data.get("secondary_color", "")))
@@ -221,6 +314,10 @@ class ConfigManager:
             "mode": data.get("mode") if data.get("mode") in VALID_MODES else self.DEFAULTS["mode"],
             "speed": max(1, min(10, int(data.get("speed", self.DEFAULTS["speed"])))),
             "favorites": [],
+            "custom_effect_base": cbase if cbase in BASE_EFFECT_STYLES else self.DEFAULTS["custom_effect_base"],
+            "custom_effect_colors": sanitize_custom_colors(
+                data.get("custom_effect_colors", self.DEFAULTS["custom_effect_colors"])
+            ),
         }
 
         for entry in data.get("favorites", []):

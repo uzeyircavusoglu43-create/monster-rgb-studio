@@ -9,22 +9,26 @@ import math
 import os
 import sys
 import tkinter as tk
-from tkinter import colorchooser
+from tkinter import colorchooser, ttk
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from hardware import ClevoRGBController
 from palettes import (
+    BASE_EFFECT_STYLES,
+    MAX_CUSTOM_EFFECT_COLORS,
     NEBULA_STOPS,
     PRESET_COLORS,
     SUPERNOVA_STOPS,
     VALID_MODES,
     ConfigManager,
     contrasting_text_color,
+    evaluate_custom_effect,
     find_preset_name,
     hex_to_rgb,
     interpolate_stops,
     normalize_hex,
     rgb_to_hex,
+    sanitize_custom_colors,
 )
 from tray import SingleInstanceGuard, SystemTrayIcon, ensure_app_icon, notify_existing_instance
 
@@ -51,39 +55,54 @@ MODE_INFO: List[Tuple[str, str, str, List[str]]] = [
     (
         "static",
         "Sabit Renk",
-        "Seçili tek renkte kesintisiz parlama",
+        "Tek renkte sabit parlama",
         ["#4169E1"],
     ),
     (
         "breathe",
         "Nefes Alma",
-        "Aktif rengin yumuşak yanıp sönme ritmi",
+        "Yumuşak yanıp sönme ritmi",
         ["#101836", "#4169E1", "#101836"],
     ),
     (
         "dual",
         "İki Renk Geçişi",
-        "Ana renk ile 2. renk arasında akıcı geçiş",
+        "1. ve 2. renk arası geçiş",
         ["#4169E1", "#FFFFFF"],
     ),
     (
         "supernova",
         "Süpernova",
-        "Beyaz çekirdekten kozmik mora patlama",
+        "Beyazdan kozmik mora patlama",
         ["#FFFFFF", "#FFD700", "#FF5F00", "#FF1428", "#B90A5F", "#800000"],
     ),
     (
         "nebula",
         "Nebula Nabzı",
-        "Gece mavisi ve orkide moru enerji aurası",
+        "Mavi ve orkide moru aurası",
         ["#191970", "#4169E1", "#DA70D6", "#B90A5F"],
     ),
     (
         "rainbow",
         "Gökkuşağı",
-        "Tüm RGB spektrumunda kesintisiz akış",
+        "Tam spektrumda renk akışı",
         ["#FF1428", "#FFD700", "#008000", "#4169E1", "#DA70D6"],
     ),
+    (
+        "custom",
+        "★ Özel Efekt",
+        "6 stilden birini seç ve kendi renklerini ekle",
+        ["#4169E1", "#DA70D6", "#FFFFFF"],
+    ),
+]
+
+BASE_STYLE_OPTIONS: List[Tuple[str, str, int]] = [
+    ("static", "Sabit", 52),
+    ("breathe", "Nefes", 52),
+    ("dual", "İki Renk", 60),
+    ("supernova", "Süpernova", 72),
+    ("nebula", "Nebula", 56),
+    ("rainbow", "Akış", 46),
 ]
 
 
@@ -738,8 +757,9 @@ class ColorOrbTile(tk.Canvas):
         item: Dict[str, str],
         selected: bool,
         on_select: Callable[[Dict[str, str]], None],
+        on_delete: Optional[Callable[[Dict[str, str]], None]] = None,
         is_studio_tile: bool = False,
-        height: int = 76,
+        height: int = 58,
     ) -> None:
         super().__init__(
             parent,
@@ -752,13 +772,23 @@ class ColorOrbTile(tk.Canvas):
         self.item = item
         self.selected = selected
         self.on_select = on_select
+        self.on_delete = on_delete
         self.is_studio_tile = is_studio_tile
         self._hovered = False
+        self._del_bounds: Optional[Tuple[int, int, int, int]] = None
 
         self.bind("<Configure>", lambda _e: self._draw())
         self.bind("<Enter>", self._on_enter)
         self.bind("<Leave>", self._on_leave)
-        self.bind("<Button-1>", lambda _e: self.on_select(self.item))
+        self.bind("<Button-1>", self._on_click)
+
+    def _on_click(self, event: tk.Event) -> None:
+        if self._del_bounds is not None and self.on_delete is not None:
+            x1, y1, x2, y2 = self._del_bounds
+            if x1 <= event.x <= x2 and y1 <= event.y <= y2:
+                self.on_delete(self.item)
+                return
+        self.on_select(self.item)
 
     def set_selected(self, selected: bool) -> None:
         if self.selected != selected:
@@ -844,6 +874,17 @@ class ColorOrbTile(tk.Canvas):
             cx, 49, text=hex_col, fill=TEXT_DIM if not self.selected else TEXT_MUTED, font=("Consolas", 7)
         )
 
+        if self.on_delete is not None:
+            bx1, by1, bx2, by2 = w - 19, 5, w - 5, 19
+            self._del_bounds = (bx1, by1, bx2, by2)
+            self.create_oval(bx1, by1, bx2, by2, fill=BG_SURFACE, outline=BORDER_STRONG, width=1)
+            self.create_text(
+                (bx1 + bx2) / 2.0, (by1 + by2) / 2.0 - 0.5,
+                text="×", fill=TEXT_MUTED, font=(FONT_FAMILY, 8, "bold")
+            )
+        else:
+            self._del_bounds = None
+
 
 class FavoriteChip(tk.Canvas):
     """Compact removable favorite pill chip."""
@@ -855,15 +896,17 @@ class FavoriteChip(tk.Canvas):
         selected: bool,
         on_select: Callable[[Dict[str, str]], None],
         on_delete: Callable[[Dict[str, str]], None],
+        bg_parent: str = BG_APP,
+        fill_normal: str = BG_PANEL,
     ) -> None:
         name = fav["name"]
-        disp = name if len(name) <= 13 else name[:12] + "…"
-        w = max(86, 46 + len(disp) * 7)
+        disp = name if len(name) <= 12 else name[:11] + "…"
+        w = max(84, 44 + len(disp) * 7)
         super().__init__(
             parent,
             width=w,
-            height=26,
-            bg=BG_APP,
+            height=24,
+            bg=bg_parent,
             highlightthickness=0,
             bd=0,
             cursor="hand2",
@@ -874,8 +917,9 @@ class FavoriteChip(tk.Canvas):
         self._selected = selected
         self._on_select = on_select
         self._on_delete = on_delete
+        self._fill_normal = fill_normal
         self._hovered = False
-        self._del_box = (w - 20, 4, w - 4, 22)
+        self._del_box = (w - 19, 3, w - 3, 21)
 
         self.bind("<Enter>", lambda _e: self._set_hover(True))
         self.bind("<Leave>", lambda _e: self._set_hover(False))
@@ -897,12 +941,12 @@ class FavoriteChip(tk.Canvas):
         self.delete("all")
         w = self._chip_w
         accent = safe_accent(self._fav["hex"])
-        bg = BG_HOVER if self._hovered else BG_PANEL
+        bg = BG_HOVER if self._hovered else self._fill_normal
         outline = accent if self._selected else (BORDER_STRONG if self._hovered else BORDER_HAIRLINE)
-        draw_rounded_rect(self, 1, 1, w - 1, 25, radius=12, fill=bg, outline=outline, width=1)
-        self.create_oval(8, 8, 18, 18, fill=self._fav["hex"], outline=BORDER_STRONG, width=1)
-        self.create_text(23, 13, anchor="w", text=self._disp, fill=TEXT_PRIMARY, font=(FONT_FAMILY, 8, "bold"))
-        self.create_text(w - 11, 12.5, text="×", fill=TEXT_MUTED, font=(FONT_FAMILY, 9, "bold"))
+        draw_rounded_rect(self, 1, 1, w - 1, 23, radius=11, fill=bg, outline=outline, width=1)
+        self.create_oval(7, 7, 17, 17, fill=self._fav["hex"], outline=BORDER_STRONG, width=1)
+        self.create_text(22, 12, anchor="w", text=self._disp, fill=TEXT_PRIMARY, font=(FONT_FAMILY, 8, "bold"))
+        self.create_text(w - 10, 11.5, text="×", fill=TEXT_MUTED, font=(FONT_FAMILY, 9, "bold"))
 
 
 class ColorSpectrumPad(tk.Frame):
@@ -1085,6 +1129,12 @@ class EffectCard(tk.Canvas):
         if changed:
             self._draw()
 
+    def set_stops(self, stops: List[str]) -> None:
+        clean = [s.upper() for s in stops] if stops else ["#4169E1"]
+        if clean != self._stops:
+            self._stops = clean
+            self._draw()
+
     def _set_hover(self, hovered: bool) -> None:
         self._hovered = hovered
         self._draw()
@@ -1105,7 +1155,7 @@ class EffectCard(tk.Canvas):
         draw_rounded_rect(self, 2, 2, w - 2, h - 2, radius=12, fill=bg, outline=outline, width=out_w)
 
         # Mini gradient bar at top of card
-        bar_x1, bar_y1, bar_x2, bar_y2 = 14, 14, w - 14, 21
+        bar_x1, bar_y1, bar_x2, bar_y2 = 12, 10, w - 12, 16
         bar_w = max(10, bar_x2 - bar_x1)
         if len(self._stops) == 1:
             draw_rounded_rect(
@@ -1117,7 +1167,6 @@ class EffectCard(tk.Canvas):
             seg_w = bar_w / segs
             for i in range(segs):
                 t = i / max(1, segs - 1)
-                # Linear along stops without wrap-around jump
                 pos = t * (len(self._stops) - 1)
                 idx = min(len(self._stops) - 2, int(pos))
                 frac = pos - idx
@@ -1133,10 +1182,10 @@ class EffectCard(tk.Canvas):
                 self.create_rectangle(sx1, bar_y1, sx2, bar_y2, fill=col, outline="")
 
         self.create_text(
-            14, 41, anchor="w", text=self._title, fill=TEXT_PRIMARY, font=(FONT_FAMILY, 10, "bold")
+            12, 31, anchor="w", text=self._title, fill=TEXT_PRIMARY, font=(FONT_FAMILY, 9, "bold")
         )
         self.create_text(
-            14, 62, anchor="w", text=self._subtitle, fill=TEXT_MUTED, font=(FONT_FAMILY, 8)
+            12, 48, anchor="w", text=self._subtitle, fill=TEXT_MUTED, font=(FONT_FAMILY, 7)
         )
 
 
@@ -1163,12 +1212,15 @@ class MonsterRGBApp:
         self.mode: str = str(self.config["mode"])
         self.speed: int = int(self.config["speed"])
         self.favorites: List[Dict[str, str]] = list(self.config["favorites"])
+        self.custom_effect_base: str = str(self.config["custom_effect_base"])
+        self.custom_effect_colors: List[str] = list(self.config["custom_effect_colors"])
 
         self.active_tab: str = "colors"
         self._anim_after_id: Optional[str] = None
         self._anim_phase: float = 0.0
         self._orb_tiles: List[ColorOrbTile] = []
         self._effect_cards: Dict[str, EffectCard] = {}
+        self._base_style_pills: Dict[str, PillButton] = {}
         self._bright_pills: Dict[int, PillButton] = {}
         self._tab_frames: Dict[str, tk.Frame] = {}
         self.tray: Optional[SystemTrayIcon] = None
@@ -1344,17 +1396,87 @@ class MonsterRGBApp:
     def _build_colors_tab(self, parent: tk.Widget) -> tk.Frame:
         frame = tk.Frame(parent, bg=BG_APP)
 
-        grid_wrap = tk.Frame(frame, bg=BG_APP)
-        grid_wrap.pack(fill="x")
-        for c in range(5):
-            grid_wrap.grid_columnconfigure(c, weight=1, uniform="col_orb")
+        scroll_shell = tk.Frame(frame, bg=BG_APP)
+        scroll_shell.pack(fill="both", expand=True)
 
+        self.colors_canvas = tk.Canvas(
+            scroll_shell,
+            bg=BG_APP,
+            height=268,
+            highlightthickness=0,
+            bd=0,
+        )
+        style = ttk.Style()
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+        style.configure(
+            "Dark.Vertical.TScrollbar",
+            background=BG_SURFACE,
+            troughcolor=BG_APP,
+            bordercolor=BG_APP,
+            arrowcolor=TEXT_MUTED,
+            darkcolor=BG_SURFACE,
+            lightcolor=BG_SURFACE,
+        )
+        self.colors_scroll = ttk.Scrollbar(
+            scroll_shell,
+            orient="vertical",
+            command=self.colors_canvas.yview,
+            style="Dark.Vertical.TScrollbar",
+        )
+        self.colors_canvas.configure(yscrollcommand=self.colors_scroll.set)
+        self.colors_canvas.pack(side="left", fill="both", expand=True)
+
+        self.colors_inner = tk.Frame(self.colors_canvas, bg=BG_APP)
+        self._colors_win_id = self.colors_canvas.create_window(
+            (0, 0), window=self.colors_inner, anchor="nw"
+        )
+        for c in range(5):
+            self.colors_inner.grid_columnconfigure(c, weight=1, uniform="col_orb")
+
+        self.colors_inner.bind(
+            "<Configure>",
+            lambda _e: self.colors_canvas.configure(scrollregion=self.colors_canvas.bbox("all")),
+        )
+        self.colors_canvas.bind(
+            "<Configure>",
+            lambda e: self.colors_canvas.itemconfigure(self._colors_win_id, width=e.width),
+        )
+        self.root.bind_all("<MouseWheel>", self._on_colors_mousewheel)
+
+        self._rebuild_colors_grid()
+        return frame
+
+    def _on_colors_mousewheel(self, event: tk.Event) -> None:
+        if self.active_tab != "colors" or not self.favorites:
+            return
+        widget = self.root.winfo_containing(event.x_root, event.y_root)
+        if widget is None:
+            return
+        cur: Optional[tk.Misc] = widget
+        in_colors = False
+        while cur is not None:
+            if cur == self.colors_canvas:
+                in_colors = True
+                break
+            cur = cur.master
+        if in_colors:
+            delta = int(-1 * (event.delta / 120))
+            if delta != 0:
+                self.colors_canvas.yview_scroll(delta, "units")
+
+    def _rebuild_colors_grid(self) -> None:
+        for child in self.colors_inner.winfo_children():
+            child.destroy()
         self._orb_tiles.clear()
+
         for idx, item in enumerate(PRESET_COLORS):
             r = idx // 5
             c = idx % 5
             tile = ColorOrbTile(
-                grid_wrap,
+                self.colors_inner,
                 item=item,
                 selected=(item["hex"].upper() == self.active_hex.upper()),
                 on_select=self._on_preset_selected,
@@ -1363,48 +1485,43 @@ class MonsterRGBApp:
             tile.grid(row=r, column=c, padx=4, pady=3, sticky="nsew")
             self._orb_tiles.append(tile)
 
-        # Slim Favorites Bar underneath
-        fav_bar = tk.Frame(frame, bg=BG_APP)
-        fav_bar.pack(fill="x", pady=(8, 0))
-
-        tk.Label(
-            fav_bar,
-            text="Favoriler:",
-            bg=BG_APP,
-            fg=TEXT_MUTED,
-            font=(FONT_FAMILY, 8, "bold"),
-        ).pack(side="left", padx=(4, 8))
-
-        self.fav_chips_wrap = tk.Frame(fav_bar, bg=BG_APP)
-        self.fav_chips_wrap.pack(side="left", fill="x", expand=True)
-        self._rebuild_favorite_chips()
-
-        return frame
-
-    def _rebuild_favorite_chips(self) -> None:
-        for child in self.fav_chips_wrap.winfo_children():
-            child.destroy()
-
-        if not self.favorites:
+        if self.favorites:
+            if not self.colors_scroll.winfo_ismapped():
+                self.colors_scroll.pack(side="right", fill="y", padx=(4, 0))
             tk.Label(
-                self.fav_chips_wrap,
-                text="Henüz favori eklenmedi — Özel Renk sekmesinden kaydedebilirsin",
+                self.colors_inner,
+                text="Kayıtlı Renklerim",
+                bg=BG_APP,
+                fg=TEXT_MUTED,
+                font=(FONT_FAMILY, 8, "bold"),
+                anchor="w",
+            ).grid(row=4, column=0, columnspan=5, sticky="w", padx=6, pady=(7, 2))
+
+            for f_idx, fav in enumerate(self.favorites):
+                r = 5 + (f_idx // 5)
+                c = f_idx % 5
+                tile = ColorOrbTile(
+                    self.colors_inner,
+                    item=fav,
+                    selected=(fav["hex"].upper() == self.active_hex.upper()),
+                    on_select=self._on_preset_selected,
+                    on_delete=self._on_delete_favorite,
+                    height=58,
+                )
+                tile.grid(row=r, column=c, padx=4, pady=3, sticky="nsew")
+                self._orb_tiles.append(tile)
+        else:
+            if self.colors_scroll.winfo_ismapped():
+                self.colors_scroll.pack_forget()
+            self.colors_canvas.yview_moveto(0.0)
+            tk.Label(
+                self.colors_inner,
+                text="Özel Renk sekmesinden kaydettiğin renkler doğrudan burada görünür",
                 bg=BG_APP,
                 fg=TEXT_DIM,
                 font=(FONT_FAMILY, 8),
                 anchor="w",
-            ).pack(side="left")
-            return
-
-        for fav in self.favorites[:6]:
-            chip = FavoriteChip(
-                self.fav_chips_wrap,
-                fav=fav,
-                selected=(fav["hex"].upper() == self.active_hex.upper()),
-                on_select=self._on_preset_selected,
-                on_delete=self._on_delete_favorite,
-            )
-            chip.pack(side="left", padx=(0, 6))
+            ).grid(row=4, column=0, columnspan=5, sticky="w", padx=6, pady=(6, 0))
 
     def _build_studio_tab(self, parent: tk.Widget) -> tk.Frame:
         frame = tk.Frame(parent, bg=BG_APP)
@@ -1418,7 +1535,7 @@ class MonsterRGBApp:
         panel.pack(fill="both", expand=True, padx=2, pady=2)
 
         inner = tk.Frame(panel, bg=BG_PANEL)
-        inner.pack(fill="both", expand=True, padx=18, pady=14)
+        inner.pack(fill="both", expand=True, padx=18, pady=12)
         inner.grid_columnconfigure(0, weight=0)
         inner.grid_columnconfigure(1, weight=1)
         inner.grid_rowconfigure(0, weight=1)
@@ -1439,18 +1556,18 @@ class MonsterRGBApp:
         self.spectrum_pad = ColorSpectrumPad(left, self.active_hex, self._on_spectrum_pick)
         self.spectrum_pad.pack(anchor="w")
 
-        # Right: RGB Sliders + HEX + Favorites
+        # Right: RGB Sliders + HEX + Save Custom Color
         right = tk.Frame(inner, bg=BG_PANEL)
         right.grid(row=0, column=1, sticky="nsew")
 
         tk.Label(
             right,
-            text="Hassas Ayar & Favori",
+            text="Hassas Ayar & Renk Kaydet",
             bg=BG_PANEL,
             fg=TEXT_PRIMARY,
             font=(FONT_FAMILY, 10, "bold"),
             anchor="w",
-        ).pack(anchor="w", pady=(0, 8))
+        ).pack(anchor="w", pady=(0, 6))
 
         r, g, b = hex_to_rgb(self.active_hex)
         self.r_slider, self.r_val_lbl = self._build_rgb_row(right, "R", r, "#EF4444", "r")
@@ -1458,7 +1575,7 @@ class MonsterRGBApp:
         self.b_slider, self.b_val_lbl = self._build_rgb_row(right, "B", b, "#3B82F6", "b")
 
         hex_row = tk.Frame(right, bg=BG_PANEL)
-        hex_row.pack(fill="x", pady=(10, 8))
+        hex_row.pack(fill="x", pady=(8, 6))
 
         tk.Label(
             hex_row, text="HEX", bg=BG_PANEL, fg=TEXT_MUTED, font=(FONT_FAMILY, 8, "bold")
@@ -1484,7 +1601,7 @@ class MonsterRGBApp:
             hex_row,
             text="Uygula",
             command=self._apply_hex_entry,
-            width=78,
+            width=76,
             height=28,
             bg_parent=BG_PANEL,
         )
@@ -1501,7 +1618,7 @@ class MonsterRGBApp:
         ).pack(side="left")
 
         fav_row = tk.Frame(right, bg=BG_PANEL)
-        fav_row.pack(fill="x", pady=(4, 4))
+        fav_row.pack(fill="x", pady=(2, 2))
 
         self.fav_name_var = tk.StringVar(value="")
         self.fav_entry = tk.Entry(
@@ -1516,27 +1633,81 @@ class MonsterRGBApp:
             highlightthickness=1,
         )
         self.fav_entry.pack(side="left", fill="x", expand=True, ipady=4, padx=(0, 8))
+        self.fav_entry.bind("<Return>", lambda _e: self._add_favorite())
 
-        PillButton(
+        self.save_color_btn = PillButton(
             fav_row,
-            text="+ Favoriye Ekle",
+            text="+ Rengi Kaydet",
             command=self._add_favorite,
-            width=114,
+            width=120,
             height=28,
             bg_parent=BG_PANEL,
-        ).pack(side="right")
+        )
+        self.save_color_btn.set_active(True, FALLBACK_ACCENT)
+        self.save_color_btn.pack(side="right")
 
         self.feedback_lbl = tk.Label(
             right,
-            text="Favori adı yazıp kaydedebilirsin (boşsa HEX ile kaydeder)",
+            text="Ad yazıp '+ Rengi Kaydet'e bas — Renkler sekmesine de eklenir",
             bg=BG_PANEL,
             fg=TEXT_DIM,
             font=(FONT_FAMILY, 8),
             anchor="w",
         )
-        self.feedback_lbl.pack(anchor="w", pady=(4, 0))
+        self.feedback_lbl.pack(anchor="w", pady=(2, 4))
+
+        studio_fav_row = tk.Frame(right, bg=BG_PANEL)
+        studio_fav_row.pack(fill="x", pady=(2, 0))
+
+        tk.Label(
+            studio_fav_row,
+            text="Kayıtlı:",
+            bg=BG_PANEL,
+            fg=TEXT_MUTED,
+            font=(FONT_FAMILY, 8, "bold"),
+        ).pack(side="left", padx=(0, 6))
+
+        self.studio_fav_wrap = tk.Frame(studio_fav_row, bg=BG_PANEL)
+        self.studio_fav_wrap.pack(side="left", fill="x", expand=True)
+        self._rebuild_studio_favorites()
 
         return frame
+
+    def _rebuild_studio_favorites(self) -> None:
+        for child in self.studio_fav_wrap.winfo_children():
+            child.destroy()
+
+        if not self.favorites:
+            tk.Label(
+                self.studio_fav_wrap,
+                text="Henüz kayıtlı özel rengin yok",
+                bg=BG_PANEL,
+                fg=TEXT_DIM,
+                font=(FONT_FAMILY, 8),
+                anchor="w",
+            ).pack(side="left")
+            return
+
+        for fav in self.favorites[:4]:
+            chip = FavoriteChip(
+                self.studio_fav_wrap,
+                fav=fav,
+                selected=(fav["hex"].upper() == self.active_hex.upper()),
+                on_select=self._on_preset_selected,
+                on_delete=self._on_delete_favorite,
+                bg_parent=BG_PANEL,
+                fill_normal=BG_SURFACE,
+            )
+            chip.pack(side="left", padx=(0, 5))
+
+        if len(self.favorites) > 4:
+            tk.Label(
+                self.studio_fav_wrap,
+                text=f"+{len(self.favorites) - 4}",
+                bg=BG_PANEL,
+                fg=TEXT_MUTED,
+                font=(FONT_FAMILY, 8, "bold"),
+            ).pack(side="left", padx=(2, 0))
 
     def _build_rgb_row(
         self,
@@ -1576,44 +1747,47 @@ class MonsterRGBApp:
 
         grid_wrap = tk.Frame(frame, bg=BG_APP)
         grid_wrap.pack(fill="x")
-        for c in range(3):
+        for c in range(4):
             grid_wrap.grid_columnconfigure(c, weight=1, uniform="col_eff")
 
         self._effect_cards.clear()
         for idx, (mkey, title, subtitle, stops) in enumerate(MODE_INFO):
-            r = idx // 3
-            c = idx % 3
+            r = idx // 4
+            c = idx % 4
+            cspan = 2 if mkey == "custom" else 1
+            card_stops = self.custom_effect_colors if mkey == "custom" else stops
             card = EffectCard(
                 grid_wrap,
                 mode_key=mkey,
                 title=title,
                 subtitle=subtitle,
-                stops=stops,
+                stops=card_stops,
                 selected=(mkey == self.mode),
                 on_select=self._set_mode,
-                height=86,
+                height=62,
             )
-            card.grid(row=r, column=c, padx=5, pady=5, sticky="nsew")
+            card.grid(row=r, column=c, columnspan=cspan, padx=4, pady=3, sticky="nsew")
             self._effect_cards[mkey] = card
 
-        # Effects bottom control bar (Speed + Secondary Color)
-        ctrl_bar = tk.Frame(
+        # Panel 1: Standard Effects Bar (for modes 1..6)
+        self.std_effect_bar = tk.Frame(
             frame,
             bg=BG_PANEL,
             highlightbackground=BORDER_HAIRLINE,
             highlightthickness=1,
         )
-        ctrl_bar.pack(fill="x", padx=5, pady=(8, 0))
+        std_in = tk.Frame(self.std_effect_bar, bg=BG_PANEL)
+        std_in.pack(fill="x", padx=14, pady=10)
 
-        ctrl_in = tk.Frame(ctrl_bar, bg=BG_PANEL)
-        ctrl_in.pack(fill="x", padx=14, pady=9)
+        row_top = tk.Frame(std_in, bg=BG_PANEL)
+        row_top.pack(fill="x")
 
         tk.Label(
-            ctrl_in, text="Hız", bg=BG_PANEL, fg=TEXT_MUTED, font=(FONT_FAMILY, 9, "bold")
+            row_top, text="Hız", bg=BG_PANEL, fg=TEXT_MUTED, font=(FONT_FAMILY, 9, "bold")
         ).pack(side="left", padx=(0, 8))
 
         self.speed_slider = ModernSlider(
-            ctrl_in,
+            row_top,
             min_val=1,
             max_val=10,
             initial=self.speed,
@@ -1625,7 +1799,7 @@ class MonsterRGBApp:
         self.speed_slider.pack(side="left", fill="x", expand=True, padx=(0, 8))
 
         self.speed_val_lbl = tk.Label(
-            ctrl_in,
+            row_top,
             text=str(self.speed),
             bg=BG_PANEL,
             fg=TEXT_PRIMARY,
@@ -1635,7 +1809,7 @@ class MonsterRGBApp:
         self.speed_val_lbl.pack(side="left", padx=(0, 18))
 
         tk.Label(
-            ctrl_in,
+            row_top,
             text="2. Renk:",
             bg=BG_PANEL,
             fg=TEXT_MUTED,
@@ -1643,7 +1817,7 @@ class MonsterRGBApp:
         ).pack(side="left", padx=(0, 8))
 
         self.sec_color_pill = PillButton(
-            ctrl_in,
+            row_top,
             text=self.secondary_hex,
             command=self._pick_secondary_color,
             width=155,
@@ -1653,7 +1827,169 @@ class MonsterRGBApp:
         )
         self.sec_color_pill.pack(side="right")
 
+        tk.Label(
+            std_in,
+            text="İpucu: Kendi seçtiğin renklerle animasyon yapmak için '★ Özel Efekt' kartını seç.",
+            bg=BG_PANEL,
+            fg=TEXT_DIM,
+            font=(FONT_FAMILY, 8),
+            anchor="w",
+        ).pack(anchor="w", pady=(6, 0))
+
+        # Panel 2: 7th Effect Custom Builder (for mode == "custom")
+        self.custom_effect_panel = tk.Frame(
+            frame,
+            bg=BG_PANEL,
+            highlightbackground=BORDER_HAIRLINE,
+            highlightthickness=1,
+        )
+        cust_in = tk.Frame(self.custom_effect_panel, bg=BG_PANEL)
+        cust_in.pack(fill="both", expand=True, padx=12, pady=8)
+
+        # Row 1: Base style picker + Speed slider
+        r1 = tk.Frame(cust_in, bg=BG_PANEL)
+        r1.pack(fill="x", pady=(0, 6))
+
+        tk.Label(
+            r1, text="Temel Stil:", bg=BG_PANEL, fg=TEXT_MUTED, font=(FONT_FAMILY, 8, "bold")
+        ).pack(side="left", padx=(0, 6))
+
+        self._base_style_pills.clear()
+        for skey, slabel, sw in BASE_STYLE_OPTIONS:
+            pill = PillButton(
+                r1,
+                text=slabel,
+                command=lambda s=skey: self._set_custom_effect_base(s),
+                width=sw,
+                height=24,
+                bg_parent=BG_PANEL,
+                fill_normal=BG_SURFACE,
+                radius=7,
+            )
+            pill.pack(side="left", padx=(0, 3))
+            self._base_style_pills[skey] = pill
+
+        tk.Label(
+            r1, text="Hız", bg=BG_PANEL, fg=TEXT_MUTED, font=(FONT_FAMILY, 8, "bold")
+        ).pack(side="left", padx=(8, 4))
+
+        self.custom_speed_slider = ModernSlider(
+            r1,
+            min_val=1,
+            max_val=10,
+            initial=self.speed,
+            fill_color=FALLBACK_ACCENT,
+            height=20,
+            bg_color=BG_PANEL,
+            on_change=self._on_speed_slider,
+        )
+        self.custom_speed_slider.pack(side="left", fill="x", expand=True, padx=(0, 4))
+
+        self.custom_speed_val_lbl = tk.Label(
+            r1,
+            text=str(self.speed),
+            bg=BG_PANEL,
+            fg=TEXT_PRIMARY,
+            font=("Consolas", 9, "bold"),
+            width=2,
+        )
+        self.custom_speed_val_lbl.pack(side="right")
+
+        # Row 2: Custom Color Sequence Strip
+        r2 = tk.Frame(cust_in, bg=BG_PANEL)
+        r2.pack(fill="x", pady=(0, 6))
+
+        tk.Label(
+            r2, text="Renklerin:", bg=BG_PANEL, fg=TEXT_MUTED, font=(FONT_FAMILY, 8, "bold")
+        ).pack(side="left", anchor="n", pady=(3, 0), padx=(0, 8))
+
+        self.custom_colors_wrap = tk.Frame(r2, bg=BG_PANEL)
+        self.custom_colors_wrap.pack(side="left", fill="x", expand=True)
+
+        # Row 3: Action buttons + count
+        r3 = tk.Frame(cust_in, bg=BG_PANEL)
+        r3.pack(fill="x")
+
+        self.pick_list_btn = PillButton(
+            r3,
+            text="+ Listeden Ekle",
+            command=self._open_custom_color_menu,
+            width=114,
+            height=26,
+            bg_parent=BG_PANEL,
+        )
+        self.pick_list_btn.pack(side="left", padx=(0, 6))
+
+        PillButton(
+            r3,
+            text="+ Renk Seç",
+            command=self._pick_custom_color_dialog,
+            width=92,
+            height=26,
+            bg_parent=BG_PANEL,
+        ).pack(side="left", padx=(0, 6))
+
+        PillButton(
+            r3,
+            text="+ Aktif Renk",
+            command=lambda: self._add_custom_effect_color(self.active_hex),
+            width=94,
+            height=26,
+            bg_parent=BG_PANEL,
+        ).pack(side="left", padx=(0, 6))
+
+        PillButton(
+            r3,
+            text="Sıfırla",
+            command=self._reset_custom_effect_colors,
+            width=64,
+            height=26,
+            bg_parent=BG_PANEL,
+        ).pack(side="left")
+
+        self.custom_count_lbl = tk.Label(
+            r3,
+            text=f"{len(self.custom_effect_colors)}/{MAX_CUSTOM_EFFECT_COLORS} renk",
+            bg=BG_PANEL,
+            fg=TEXT_MUTED,
+            font=("Consolas", 8),
+        )
+        self.custom_count_lbl.pack(side="right")
+
+        self._rebuild_custom_effect_colors()
+        self._update_effects_subpanel()
+
         return frame
+
+    def _update_effects_subpanel(self) -> None:
+        if self.mode == "custom":
+            self.std_effect_bar.pack_forget()
+            self.custom_effect_panel.pack(fill="x", padx=4, pady=(6, 0))
+        else:
+            self.custom_effect_panel.pack_forget()
+            self.std_effect_bar.pack(fill="x", padx=4, pady=(8, 0))
+
+    def _rebuild_custom_effect_colors(self) -> None:
+        for child in self.custom_colors_wrap.winfo_children():
+            child.destroy()
+
+        for idx, hex_col in enumerate(self.custom_effect_colors):
+            r_idx = idx // 6
+            c_idx = idx % 6
+            chip = FavoriteChip(
+                self.custom_colors_wrap,
+                fav={"name": hex_col.upper(), "hex": hex_col.upper()},
+                selected=False,
+                on_select=lambda item: self._preview_custom_chip(item["hex"]),
+                on_delete=lambda _item, i=idx: self._remove_custom_effect_color(i),
+                bg_parent=BG_PANEL,
+                fill_normal=BG_SURFACE,
+            )
+            chip.grid(row=r_idx, column=c_idx, padx=(0, 4), pady=(0, 3), sticky="w")
+
+        self.custom_count_lbl.configure(
+            text=f"{len(self.custom_effect_colors)}/{MAX_CUSTOM_EFFECT_COLORS} renk"
+        )
 
     def _build_bottom_dock(self, parent: tk.Widget) -> None:
         dock = tk.Frame(
@@ -1764,17 +2100,24 @@ class MonsterRGBApp:
             self.spectrum_pad.set_hex(self.active_hex)
 
         name = find_preset_name(self.active_hex, self.favorites) or "Özel Renk"
+        hero_hex = (
+            self.custom_effect_colors[0]
+            if (self.mode == "custom" and self.custom_effect_base == "static" and self.custom_effect_colors)
+            else self.active_hex
+        )
+        hero_name = find_preset_name(hero_hex, self.favorites) or name
         self.hero.update_visuals(
-            self.active_hex,
+            hero_hex,
             self.brightness_pct,
             self.power_on,
-            display_name=name,
+            display_name=hero_name,
             mode_label=self._mode_display_name(self.mode),
         )
 
         self.power_toggle.set_state(self.power_on, accent)
         self.seg_control.set_active(self.active_tab, accent)
         self.apply_hex_btn.set_active(True, accent)
+        self.save_color_btn.set_active(True, accent)
 
         self.bright_slider.set(self.brightness_pct)
         self.bright_slider.set_fill_color(accent)
@@ -1785,14 +2128,25 @@ class MonsterRGBApp:
         for tile in self._orb_tiles:
             tile.set_selected(tile.item["hex"].upper() == self.active_hex.upper())
 
-        self._rebuild_favorite_chips()
+        self._rebuild_studio_favorites()
 
         for mkey, card in self._effect_cards.items():
+            if mkey == "custom":
+                card.set_stops(self.custom_effect_colors)
             card.set_selected(mkey == self.mode, accent)
+
+        for skey, pill in self._base_style_pills.items():
+            pill.set_active(skey == self.custom_effect_base, accent)
 
         self.speed_slider.set(self.speed)
         self.speed_slider.set_fill_color(accent)
         self.speed_val_lbl.configure(text=str(self.speed))
+
+        self.custom_speed_slider.set(self.speed)
+        self.custom_speed_slider.set_fill_color(accent)
+        self.custom_speed_val_lbl.configure(text=str(self.speed))
+
+        self._update_effects_subpanel()
 
         sec_name = find_preset_name(self.secondary_hex, self.favorites)
         sec_text = f"{sec_name} ({self.secondary_hex})" if sec_name else self.secondary_hex
@@ -1801,7 +2155,12 @@ class MonsterRGBApp:
         self.sec_color_pill.set_text_and_swatch(sec_text, self.secondary_hex)
 
     def _apply_initial_hardware_state(self) -> None:
-        rgb = hex_to_rgb(self.active_hex)
+        init_hex = (
+            self.custom_effect_colors[0]
+            if (self.mode == "custom" and self.custom_effect_base == "static" and self.custom_effect_colors)
+            else self.active_hex
+        )
+        rgb = hex_to_rgb(init_hex)
         self.controller.set_power(self.power_on, self.brightness_pct, rgb)
 
     def _save_config(self) -> None:
@@ -1814,6 +2173,8 @@ class MonsterRGBApp:
                 "mode": self.mode,
                 "speed": self.speed,
                 "favorites": self.favorites,
+                "custom_effect_base": self.custom_effect_base,
+                "custom_effect_colors": self.custom_effect_colors,
             }
         )
 
@@ -1846,13 +2207,13 @@ class MonsterRGBApp:
     # ------------------------------------------------------------------
 
     def _on_preset_selected(self, item: Dict[str, str]) -> None:
-        if self.mode in ("rainbow", "supernova", "nebula"):
+        if self.mode in ("rainbow", "supernova", "nebula", "custom"):
             self.mode = "static"
         self._apply_color_now(item["hex"], final=True, wake_power=True, sync_spectrum=True)
         self._update_animation_loop()
 
     def _on_spectrum_pick(self, hex_color: str, final: bool) -> None:
-        if self.mode in ("rainbow", "supernova", "nebula"):
+        if self.mode in ("rainbow", "supernova", "nebula", "custom"):
             self.mode = "static"
         self._apply_color_now(hex_color, final=final, wake_power=True, sync_spectrum=False)
         if final:
@@ -1866,7 +2227,7 @@ class MonsterRGBApp:
             g = value
         elif channel == "b":
             b = value
-        if self.mode in ("rainbow", "supernova", "nebula"):
+        if self.mode in ("rainbow", "supernova", "nebula", "custom"):
             self.mode = "static"
         self._apply_color_now(rgb_to_hex(r, g, b), final=final, wake_power=True, sync_spectrum=True)
         if final:
@@ -1877,7 +2238,7 @@ class MonsterRGBApp:
         if not norm:
             self._set_feedback("Geçersiz HEX kodu! Örnek: #4169E1", STATUS_ERR)
             return
-        if self.mode in ("rainbow", "supernova", "nebula"):
+        if self.mode in ("rainbow", "supernova", "nebula", "custom"):
             self.mode = "static"
         self._apply_color_now(norm, final=True, wake_power=True, sync_spectrum=True)
         self._update_animation_loop()
@@ -1888,7 +2249,7 @@ class MonsterRGBApp:
             color=self.active_hex, title="Klavye Rengi Seç", parent=self.root
         )
         if picked and picked[1]:
-            if self.mode in ("rainbow", "supernova", "nebula"):
+            if self.mode in ("rainbow", "supernova", "nebula", "custom"):
                 self.mode = "static"
             self._apply_color_now(picked[1], final=True, wake_power=True, sync_spectrum=True)
             self._update_animation_loop()
@@ -1906,8 +2267,9 @@ class MonsterRGBApp:
         self.favorites.append({"name": name, "hex": hex_code})
         self.fav_name_var.set("")
         self._save_config()
+        self._rebuild_colors_grid()
         self._sync_ui_from_state(sync_spectrum=False)
-        self._set_feedback(f"'{name}' favorilere kaydedildi!", STATUS_OK)
+        self._set_feedback(f"'{name}' kaydedildi ve Renkler sekmesine eklendi!", STATUS_OK)
 
     def _on_delete_favorite(self, fav: Dict[str, str]) -> None:
         target_hex = fav["hex"].upper()
@@ -1918,6 +2280,7 @@ class MonsterRGBApp:
             if not (f["hex"].upper() == target_hex and f["name"] == target_name)
         ]
         self._save_config()
+        self._rebuild_colors_grid()
         self._sync_ui_from_state(sync_spectrum=False)
 
     def _set_feedback(self, msg: str, color: str) -> None:
@@ -1926,12 +2289,17 @@ class MonsterRGBApp:
     def _on_brightness_slider(self, value: int, final: bool) -> None:
         self._set_brightness(value, final=final)
 
+    def _current_static_hex(self) -> str:
+        if self.mode == "custom" and self.custom_effect_base == "static" and self.custom_effect_colors:
+            return self.custom_effect_colors[0]
+        return self.active_hex
+
     def _set_brightness(self, percent: int, final: bool = True) -> None:
         pct = max(0, min(100, int(percent)))
         self.brightness_pct = pct
         if pct > 0 and not self.power_on:
             self.power_on = True
-            r, g, b = hex_to_rgb(self.active_hex)
+            r, g, b = hex_to_rgb(self._current_static_hex())
             self.controller.set_color(r, g, b, force=True)
 
         if self.power_on:
@@ -1946,7 +2314,7 @@ class MonsterRGBApp:
         self.power_on = not self.power_on
         if self.power_on and self.brightness_pct == 0:
             self.brightness_pct = 50
-        rgb = hex_to_rgb(self.active_hex)
+        rgb = hex_to_rgb(self._current_static_hex())
         self.controller.set_power(self.power_on, self.brightness_pct, rgb)
         self._sync_ui_from_state(sync_spectrum=False)
         self._save_config()
@@ -1963,13 +2331,122 @@ class MonsterRGBApp:
             r, g, b = hex_to_rgb(self.active_hex)
             self.controller.set_color(r, g, b, force=True)
             self.controller.set_brightness_percent(self.brightness_pct, force=True)
+        elif mode == "custom" and self.custom_effect_base == "static":
+            target = self.custom_effect_colors[0] if self.custom_effect_colors else self.active_hex
+            r, g, b = hex_to_rgb(target)
+            self.controller.set_color(r, g, b, force=True)
+            self.controller.set_brightness_percent(self.brightness_pct, force=True)
         self._sync_ui_from_state(sync_spectrum=False)
         self._save_config()
         self._update_animation_loop()
 
+    def _set_custom_effect_base(self, base_style: str) -> None:
+        if base_style not in BASE_EFFECT_STYLES:
+            return
+        self.custom_effect_base = base_style
+        if self.mode != "custom":
+            self.mode = "custom"
+        if not self.power_on:
+            self.power_on = True
+            self.controller.set_brightness_percent(self.brightness_pct, force=True)
+        if base_style == "static":
+            target = self.custom_effect_colors[0] if self.custom_effect_colors else self.active_hex
+            r, g, b = hex_to_rgb(target)
+            self.controller.set_color(r, g, b, force=True)
+            self.controller.set_brightness_percent(self.brightness_pct, force=True)
+        self._sync_ui_from_state(sync_spectrum=False)
+        self._save_config()
+        self._update_animation_loop()
+
+    def _add_custom_effect_color(self, hex_color: str) -> None:
+        norm = normalize_hex(hex_color)
+        if not norm:
+            return
+        if len(self.custom_effect_colors) >= MAX_CUSTOM_EFFECT_COLORS:
+            return
+        self.custom_effect_colors.append(norm)
+        self.custom_effect_colors = sanitize_custom_colors(self.custom_effect_colors)
+        self._rebuild_custom_effect_colors()
+        if self.mode == "custom" and self.custom_effect_base == "static" and self.power_on:
+            r, g, b = hex_to_rgb(self.custom_effect_colors[0])
+            self.controller.set_color(r, g, b, force=True)
+        self._sync_ui_from_state(sync_spectrum=False)
+        self._save_config()
+
+    def _remove_custom_effect_color(self, index: int) -> None:
+        if len(self.custom_effect_colors) <= 1:
+            return
+        if 0 <= index < len(self.custom_effect_colors):
+            self.custom_effect_colors.pop(index)
+            self._rebuild_custom_effect_colors()
+            if self.mode == "custom" and self.custom_effect_base == "static" and self.power_on:
+                r, g, b = hex_to_rgb(self.custom_effect_colors[0])
+                self.controller.set_color(r, g, b, force=True)
+            self._sync_ui_from_state(sync_spectrum=False)
+            self._save_config()
+
+    def _reset_custom_effect_colors(self) -> None:
+        self.custom_effect_colors = [self.active_hex.upper()]
+        self._rebuild_custom_effect_colors()
+        if self.mode == "custom" and self.custom_effect_base == "static" and self.power_on:
+            r, g, b = hex_to_rgb(self.custom_effect_colors[0])
+            self.controller.set_color(r, g, b, force=True)
+        self._sync_ui_from_state(sync_spectrum=False)
+        self._save_config()
+
+    def _preview_custom_chip(self, hex_color: str) -> None:
+        if self.mode == "custom" and self.custom_effect_base == "static" and self.power_on:
+            r, g, b = hex_to_rgb(hex_color)
+            self.controller.set_color(r, g, b, force=True)
+            self.hero.update_visuals(hex_color, self.brightness_pct, True)
+
+    def _pick_custom_color_dialog(self) -> None:
+        picked = colorchooser.askcolor(
+            color=self.active_hex,
+            title="Özel Efekt — Renk Ekle",
+            parent=self.root,
+        )
+        if picked and picked[1]:
+            self._add_custom_effect_color(picked[1])
+
+    def _open_custom_color_menu(self) -> None:
+        menu = tk.Menu(
+            self.root,
+            tearoff=0,
+            bg=BG_PANEL,
+            fg=TEXT_PRIMARY,
+            activebackground=BG_HOVER,
+            activeforeground=TEXT_PRIMARY,
+            bd=0,
+        )
+        if self.favorites:
+            menu.add_command(label="— Kayıtlı Renklerim —", state="disabled")
+            for fav in self.favorites:
+                fhex = fav["hex"].upper()
+                menu.add_command(
+                    label=f"●  {fav['name']} ({fhex})",
+                    command=lambda hx=fhex: self._add_custom_effect_color(hx),
+                )
+            menu.add_separator()
+        for item in PRESET_COLORS:
+            phex = item["hex"].upper()
+            menu.add_command(
+                label=f"●  {item['name']} ({phex})",
+                command=lambda hx=phex: self._add_custom_effect_color(hx),
+            )
+        bx = self.pick_list_btn.winfo_rootx()
+        by = self.pick_list_btn.winfo_rooty() + self.pick_list_btn.winfo_height()
+        try:
+            menu.tk_popup(bx, by)
+        finally:
+            menu.grab_release()
+
     def _on_speed_slider(self, value: int, final: bool) -> None:
         self.speed = max(1, min(10, int(value)))
         self.speed_val_lbl.configure(text=str(self.speed))
+        self.custom_speed_val_lbl.configure(text=str(self.speed))
+        self.speed_slider.set(self.speed)
+        self.custom_speed_slider.set(self.speed)
         if final:
             self._save_config()
 
@@ -1995,12 +2472,17 @@ class MonsterRGBApp:
             self.root.after_cancel(self._anim_after_id)
             self._anim_after_id = None
 
-        if self.power_on and self.mode != "static":
+        is_static = self.mode == "static" or (
+            self.mode == "custom" and self.custom_effect_base == "static"
+        )
+        if self.power_on and not is_static:
             self._anim_after_id = self.root.after(ANIM_INTERVAL_MS, self._anim_tick)
 
     def _anim_tick(self) -> None:
         self._anim_after_id = None
         if not self.power_on or self.mode == "static":
+            return
+        if self.mode == "custom" and self.custom_effect_base == "static":
             return
 
         step = 0.022 + (self.speed * 0.017)
@@ -2025,6 +2507,10 @@ class MonsterRGBApp:
         elif self.mode == "rainbow":
             rf, gf, bf = colorsys.hsv_to_rgb(t_cycle, 1.0, 1.0)
             ar, ag, ab = round(rf * 255), round(gf * 255), round(bf * 255)
+        elif self.mode == "custom":
+            ar, ag, ab = evaluate_custom_effect(
+                self.custom_effect_base, self.custom_effect_colors, self._anim_phase
+            )
         else:
             return
 

@@ -19,10 +19,13 @@ from hardware import (
     build_color_payload,
 )
 from palettes import (
+    BASE_EFFECT_STYLES,
     NEBULA_STOPS,
     PRESET_COLORS,
     SUPERNOVA_STOPS,
+    VALID_MODES,
     ConfigManager,
+    evaluate_custom_effect,
     hex_to_rgb,
     interpolate_stops,
     normalize_hex,
@@ -97,6 +100,23 @@ class HardwareAndPaletteUnitTests(unittest.TestCase):
             rgb = interpolate_stops(SUPERNOVA_STOPS, t)
             self.assertTrue(all(0 <= c <= 255 for c in rgb))
 
+    def test_custom_effect_evaluator(self) -> None:
+        self.assertEqual(len(VALID_MODES), 7)
+        self.assertIn("custom", VALID_MODES)
+        self.assertEqual(len(BASE_EFFECT_STYLES), 6)
+
+        for color_list in (
+            ["#FFFFFF"],
+            ["#4169E1", "#DC143C"],
+            ["#FFFFFF", "#FFD700", "#FF5F00", "#B90A5F"],
+        ):
+            for style in BASE_EFFECT_STYLES:
+                for phase in (0.0, 1.2, 3.14, 5.5):
+                    r, g, b = evaluate_custom_effect(style, color_list, phase)
+                    self.assertTrue(0 <= r <= 255 and 0 <= g <= 255 and 0 <= b <= 255)
+
+        self.assertEqual(evaluate_custom_effect("static", ["#FFD700", "#008000"], 2.5), (255, 215, 0))
+
     def test_config_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = os.path.join(tmp, "config.json")
@@ -106,9 +126,11 @@ class HardwareAndPaletteUnitTests(unittest.TestCase):
             self.assertEqual(defaults["color"], "#4169E1")
             self.assertEqual(defaults["secondary_color"], "#FFFFFF")
             self.assertEqual(defaults["brightness"], 100)
+            self.assertEqual(defaults["custom_effect_base"], "nebula")
+            self.assertEqual(defaults["custom_effect_colors"], ["#4169E1", "#DA70D6", "#FFFFFF"])
             self.assertTrue(defaults["power"])
 
-            for mode in ("supernova", "nebula", "dual"):
+            for mode in ("supernova", "nebula", "dual", "custom"):
                 saved_ok = mgr.save(
                     {
                         "color": "#ffd700",
@@ -118,6 +140,8 @@ class HardwareAndPaletteUnitTests(unittest.TestCase):
                         "mode": mode,
                         "speed": 6,
                         "favorites": [{"name": "Gölge", "hex": "#dc143c"}],
+                        "custom_effect_base": "supernova",
+                        "custom_effect_colors": ["#ffffff", "#ff5f00", "invalid", "#b90a5f"],
                     }
                 )
                 self.assertTrue(saved_ok)
@@ -129,6 +153,8 @@ class HardwareAndPaletteUnitTests(unittest.TestCase):
                 self.assertEqual(reloaded["mode"], mode)
                 self.assertEqual(reloaded["speed"], 6)
                 self.assertEqual(reloaded["favorites"], [{"name": "Gölge", "hex": "#DC143C"}])
+                self.assertEqual(reloaded["custom_effect_base"], "supernova")
+                self.assertEqual(reloaded["custom_effect_colors"], ["#FFFFFF", "#FF5F00", "#B90A5F"])
 
     def test_tray_icon_file_and_structs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -182,6 +208,7 @@ class HardwareAndPaletteUnitTests(unittest.TestCase):
                 gui = MonsterRGBApp(root, ctrl, mgr, enable_tray=False)
                 root.update_idletasks()
                 self.assertEqual(len(gui._orb_tiles), 20)
+                self.assertEqual(len(gui._effect_cards), 7)
                 self.assertLessEqual(root.winfo_reqheight(), 660)
 
                 for tab in ("studio", "effects", "colors"):
@@ -200,12 +227,27 @@ class HardwareAndPaletteUnitTests(unittest.TestCase):
                 gui.fav_name_var.set("Test Favori")
                 gui._add_favorite()
                 self.assertEqual(len(gui.favorites), 1)
+                self.assertEqual(len(gui._orb_tiles), 21)
                 gui._on_delete_favorite(gui.favorites[0])
                 self.assertEqual(len(gui.favorites), 0)
+                self.assertEqual(len(gui._orb_tiles), 20)
 
+                gui._switch_tab("effects")
                 for mode in ("breathe", "dual", "supernova", "nebula", "rainbow"):
                     gui._set_mode(mode)
                     gui._anim_tick()
+
+                gui._set_mode("custom")
+                gui._add_custom_effect_color("#FFD700")
+                self.assertEqual(len(gui.custom_effect_colors), 4)
+                gui._remove_custom_effect_color(0)
+                self.assertEqual(len(gui.custom_effect_colors), 3)
+                for base_style in BASE_EFFECT_STYLES:
+                    gui._set_custom_effect_base(base_style)
+                    root.update_idletasks()
+                    self.assertLessEqual(root.winfo_reqheight(), 660)
+                    gui._anim_tick()
+
                 gui._set_mode("static")
 
                 gui._set_brightness(75, final=True)
